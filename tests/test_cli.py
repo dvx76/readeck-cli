@@ -371,3 +371,19 @@ def test_dedup_asks_before_writing(dedup_stub):
         assert proc.returncode == 0
         assert json.loads(out)["delete_count"] == 3  # the plan comes first, on stdout
         assert stub.writes == expected
+
+
+def test_delete_asks_and_force_deletes(run, stub):
+    proc = run("delete", "bm1", expect_ok=False)
+    assert proc.returncode == 2
+    assert "rerun with --force" in proc.stderr
+    assert json.loads(proc.stdout)["id"] == "bm1"  # shows what it would delete
+    assert stub.writes == []
+
+    proc = run("delete", "missing", "--force", expect_ok=False)
+    assert proc.returncode == 1
+    assert stub.writes == []
+
+    proc = run("delete", "bm1", "-f")
+    assert stub.writes == [("DELETE", "/api/bookmarks/bm1", None)]
+    assert "Deleted" in proc.stderr

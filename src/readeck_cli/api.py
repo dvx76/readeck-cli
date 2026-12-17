@@ -91,7 +91,7 @@ class Api:
             if exc.code == 401:
                 hint = " (check READECK_TOKEN: the token is invalid or revoked)"
             elif exc.code == 403:
-                hint = " (the token lacks the required scope: bookmarks:read to read, bookmarks:write for dedup)"
+                hint = " (the token lacks the required scope: bookmarks:read to read, bookmarks:write to change)"
             elif exc.code == 404:
                 hint = " (not found: bad ID, or the bookmark has no article yet)"
             raise CliError(f"Readeck API error {exc.code} for {method} {path}{hint}: {body}") from exc

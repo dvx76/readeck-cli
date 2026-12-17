@@ -406,6 +406,17 @@ def cmd_dedup(api: Api, base_url: str, args: argparse.Namespace) -> None:
     print(f"  Merged {len(groups)} groups and deleted {plan['delete_count']} bookmarks.", file=sys.stderr)
 
 
+def cmd_delete(api: Api, base_url: str, args: argparse.Namespace) -> None:
+    _, data = api.json("GET", f"/bookmarks/{args.id}")
+    bookmark = summarize(data, base_url)
+    emit(args, bookmark, pretty.bookmark)
+    if not confirm(args, "Delete this bookmark permanently?"):
+        print("  Nothing changed.", file=sys.stderr)
+        return
+    api.request("DELETE", f"/bookmarks/{args.id}")
+    print(f"  Deleted {bookmark.get('title') or args.id}.", file=sys.stderr)
+
+
 def cmd_auth(args: argparse.Namespace) -> None:
     """Entry point for the ``auth`` subcommand (runs before configuration is loaded)."""
     action = args.action or "login"
@@ -519,5 +530,6 @@ COMMANDS: dict[str, Callable[[Api, str, argparse.Namespace], None]] = {
     "collections": cmd_collections,
     "mirror": cmd_mirror,
     "dedup": cmd_dedup,
+    "delete": cmd_delete,
     "info": cmd_info,
 }

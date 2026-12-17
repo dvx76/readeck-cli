@@ -2,8 +2,9 @@
 
 CLI for a self-hosted [Readeck](https://readeck.org) instance, designed for agents (and useful
 for humans). Full-text search with date-range filters, articles as Markdown, highlights, an
-incremental local mirror for `rg`-style research, and `dedup` to merge links saved more than
-once. Only `dedup` changes your library, and it shows its plan and asks before writing anything.
+incremental local mirror for `rg`-style research, `dedup` to merge links saved more than once,
+and `delete` to remove one bookmark. Only `dedup` and `delete` change your library, and both show
+what they will change and ask before writing anything.
 
 ## Install
 
@@ -23,7 +24,7 @@ readeck auth status   # show the resolved config and verify the connection
 ```
 
 Create the token in Readeck under **Settings → API Tokens**. `bookmarks:read` is enough for every
-command except `dedup`, which also needs `bookmarks:write`; with a read-only token it fails with a
+command except `dedup` and `delete`, which also need `bookmarks:write`; with a read-only token it fails with a
 403 error and changes nothing. `READECK_URL`/`READECK_TOKEN` environment
 variables or `--url`/`--token` flags override the config file.
 
@@ -39,6 +40,7 @@ readeck highlights [<ID>]                         # highlighted passages
 readeck labels                                    # labels with counts
 readeck mirror --since 6m --dir DIR               # incremental Markdown export
 readeck dedup                                     # merge links saved more than once (asks first)
+readeck delete <ID>                               # delete one bookmark permanently (asks first, -f to skip)
 ```
 
 Search filters: `--since`/`--until` (`6m`, `30d`, `2w`, `1y`, or dates), `--title`, `--author`,
@@ -93,6 +95,9 @@ with highlights or notes on several copies are listed and left alone. The comman
 whole plan, asks `Apply these changes? [y/N]`, then shows each group as it is merged.
 `-f/--force` applies without asking. Without a terminal (agents, pipes) it prints the plan as JSON,
 changes nothing and exits `2`, so running it without `--force` is a safe preview.
+
+`readeck delete <ID>` shows the bookmark, asks `Delete this bookmark permanently? [y/N]` and
+deletes it; it follows the same `-f/--force` and no-terminal rules.
 
 Exit codes: `1` API error, `2` usage error (or a write refused without `--force`), `3` not
 configured.

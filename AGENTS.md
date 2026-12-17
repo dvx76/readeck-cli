@@ -8,7 +8,7 @@ Notes for agents working on this repository.
 API. Output is JSON when stdout is not a TTY (agents, pipes) and the colored `pretty` view on a
 terminal; `-o/--output json|pretty` forces either.
 
-Most commands only read. A command that writes to the user's library (today only `dedup`) must
+Most commands only read. A command that writes to the user's library (today `dedup` and `delete`) must
 first show exactly what it will change and ask `[y/N]` before writing anything, using
 `commands.confirm`. `-f/--force` skips the question; without a terminal on stdin it writes
 nothing unless `--force` is given (exit 2). A read-only token makes write commands fail with 403.

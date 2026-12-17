@@ -131,6 +131,15 @@ def build_parser() -> argparse.ArgumentParser:
     add_common_args(dedup)
     dedup.add_argument("-f", "--force", action="store_true", help="apply the plan without asking")
 
+    delete = sub.add_parser(
+        "delete",
+        help="delete one bookmark permanently (asks first)",
+        description="Show a bookmark, ask, then delete it permanently (Readeck has no trash).",
+    )
+    add_common_args(delete)
+    delete.add_argument("id")
+    delete.add_argument("-f", "--force", action="store_true", help="delete without asking")
+
     info = sub.add_parser("info", help="show instance information")
     add_common_args(info)
 
