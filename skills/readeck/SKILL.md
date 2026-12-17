@@ -1,9 +1,9 @@
 ---
 name: Readeck
-description: Search and read articles saved in the user's self-hosted Readeck read-it-later library (read-only) with the readeck CLI. Use this skill whenever the user asks about articles, links, or reading material they saved — "find an article I saved about X", "what did I save last month", "summarize what I've read about Y", "did I save anything about Z" — or asks questions that their saved content could answer.
+description: Search and read articles saved in the user's self-hosted Readeck read-it-later library with the readeck CLI, and merge links they saved more than once. Use this skill whenever the user asks about articles, links, or reading material they saved — "find an article I saved about X", "what did I save last month", "summarize what I've read about Y", "did I save anything about Z" — asks questions that their saved content could answer, or asks about duplicate bookmarks.
 ---
 
-# Readeck library (read-only)
+# Readeck library
 
 The user keeps articles in a self-hosted [Readeck](https://readeck.org) instance. Use the
 `readeck` command to search, read, and quote from it.
@@ -29,7 +29,7 @@ variables, or `~/.config/readeck/cli.json` (`{"url": "...", "token": "..."}`).
 
 If the CLI exits with code 3, the user has not configured it yet. Ask them to run `readeck auth`
 in their terminal: it prompts for the instance URL and an API token created in Readeck under
-**Settings → API Tokens** (read-only scope, e.g. `bookmarks:read`). `readeck auth status` shows
+**Settings → API Tokens** (`bookmarks:read`; `dedup` also needs `bookmarks:write`). `readeck auth status` shows
 the resolved configuration and verifies the connection. Do not ask for the token in chat if they
 can run `readeck auth` themselves; if they paste one, write `~/.config/readeck/cli.json` and
 `chmod 600` it.
@@ -84,8 +84,13 @@ Search filters (all combinable, AND semantics): `-q`, `--since`/`--until` (accep
   `-o json` (or `--raw`). `--no-pager` prints the rendered view without paging.
 - `readeck browse` is an interactive full-screen picker for humans; never run it (it needs a
   terminal and exits 2 without one). Use `search` instead.
-- Read-only: the CLI cannot save, edit, archive, or delete bookmarks. If the user asks for that,
-  say so and suggest the Readeck web UI (or a write-scoped tool).
+- The only command that changes the library is `dedup`, which merges links saved more than once
+  (keeps the copy with highlights or a note, else the oldest; moves labels, favorite and unarchived
+  state onto it and adds the `dedup` label; deletes the other copies permanently). Run
+  `readeck dedup -o json` without `--force` to preview: it prints the plan (`groups` with `keep`,
+  `delete` and `changes`, plus `skipped` groups), writes nothing and exits 2. Show the user the plan
+  and only run `readeck dedup --force` after they explicitly approve it. Otherwise the CLI cannot
+  save, edit, archive, or delete bookmarks; suggest the Readeck web UI for that.
 - `created` is when the user saved the article; `published` is the original publication date and
   may be null.
 - Some bookmarks (videos, failed fetches, PDFs with errors) have no article; `read` returns a

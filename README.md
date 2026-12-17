@@ -1,9 +1,9 @@
 # readeck-cli
 
-Read-only CLI for a self-hosted [Readeck](https://readeck.org) instance, designed for agents
-(and useful for humans). Full-text search with date-range filters, articles as Markdown,
-highlights, and an incremental local mirror for `rg`-style research. It never modifies your
-library.
+CLI for a self-hosted [Readeck](https://readeck.org) instance, designed for agents (and useful
+for humans). Full-text search with date-range filters, articles as Markdown, highlights, an
+incremental local mirror for `rg`-style research, and `dedup` to merge links saved more than
+once. Only `dedup` changes your library, and it shows its plan and asks before writing anything.
 
 ## Install
 
@@ -22,8 +22,9 @@ readeck auth          # prompts for the instance URL and API token, saves ~/.con
 readeck auth status   # show the resolved config and verify the connection
 ```
 
-Create the token in Readeck under **Settings → API Tokens** with the read-only scope
-(`bookmarks:read` is enough for every command). `READECK_URL`/`READECK_TOKEN` environment
+Create the token in Readeck under **Settings → API Tokens**. `bookmarks:read` is enough for every
+command except `dedup`, which also needs `bookmarks:write`; with a read-only token it fails with a
+403 error and changes nothing. `READECK_URL`/`READECK_TOKEN` environment
 variables or `--url`/`--token` flags override the config file.
 
 ## Usage
@@ -37,6 +38,7 @@ readeck read <ID> --raw                           # Markdown source even on a te
 readeck highlights [<ID>]                         # highlighted passages
 readeck labels                                    # labels with counts
 readeck mirror --since 6m --dir DIR               # incremental Markdown export
+readeck dedup                                     # merge links saved more than once (asks first)
 ```
 
 Search filters: `--since`/`--until` (`6m`, `30d`, `2w`, `1y`, or dates), `--title`, `--author`,
@@ -74,7 +76,26 @@ get images drawn at the cursor (redrawn as you scroll in the pager). On wide ter
 column holds your note, the table of contents, captions and link references. Set
 `READECK_IMAGES=0` to turn images off, or `READECK_IMAGES=1` to force them on.
 
-Exit codes: `1` API error, `2` usage error, `3` not configured.
+## Merging duplicates
+
+Readeck creates a new bookmark every time you save a link, even one already in your library.
+`readeck dedup` finds links saved more than once (ignoring `http`/`https`, `www.`, a trailing
+slash, the `#fragment` and `utm_*`/`fbclid`/`gclid` parameters) and merges each group into one
+bookmark:
+
+- it keeps the copy with highlights or a note, otherwise the oldest save;
+- the kept copy gets every copy's labels plus `dedup`, becomes a favorite if any copy was one, and
+  is unarchived if any copy was unarchived; its reading progress is left alone;
+- the other copies are deleted permanently (Readeck has no trash).
+
+Groups whose titles differ (old saves of different pages that now redirect to one URL) and groups
+with highlights or notes on several copies are listed and left alone. The command prints the
+whole plan, asks `Apply these changes? [y/N]`, then shows each group as it is merged.
+`-f/--force` applies without asking. Without a terminal (agents, pipes) it prints the plan as JSON,
+changes nothing and exits `2`, so running it without `--force` is a safe preview.
+
+Exit codes: `1` API error, `2` usage error (or a write refused without `--force`), `3` not
+configured.
 
 ## Agent skill
 

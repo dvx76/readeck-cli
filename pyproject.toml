@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "readeck-cli"
 version = "0.1.0"
-description = "Read-only CLI for a self-hosted Readeck instance, designed for agents"
+description = "CLI for a self-hosted Readeck instance, designed for agents"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

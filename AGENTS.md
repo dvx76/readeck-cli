@@ -4,10 +4,14 @@ Notes for agents working on this repository.
 
 ## Project
 
-`readeck-cli` is a read-only CLI client for a self-hosted Readeck instance. It talks to the
-Readeck REST API and must never add write operations (no saving, archiving, editing, or deleting
-in the user's library). Output is JSON when stdout is not a TTY (agents, pipes) and the colored
-`pretty` view on a terminal; `-o/--output json|pretty` forces either.
+`readeck-cli` is a CLI client for a self-hosted Readeck instance. It talks to the Readeck REST
+API. Output is JSON when stdout is not a TTY (agents, pipes) and the colored `pretty` view on a
+terminal; `-o/--output json|pretty` forces either.
+
+Most commands only read. A command that writes to the user's library (today only `dedup`) must
+first show exactly what it will change and ask `[y/N]` before writing anything, using
+`commands.confirm`. `-f/--force` skips the question; without a terminal on stdin it writes
+nothing unless `--force` is given (exit 2). A read-only token makes write commands fail with 403.
 
 ## Development
 

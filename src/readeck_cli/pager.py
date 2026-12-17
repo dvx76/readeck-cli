@@ -3,7 +3,7 @@
 ``less`` drops kitty graphics escapes, so the article is paged here instead, in the alternate
 screen: scrolling, search, section jumps, a contents panel and link following. Images drawn with
 Unicode placeholders are text, so they scroll and clip with it; elsewhere each visible part of an
-image is placed again on every redraw. Nothing is written back to Readeck (the CLI is read-only).
+image is placed again on every redraw. Nothing is written back to Readeck: reading progress stays untouched.
 """
 
 from __future__ import annotations

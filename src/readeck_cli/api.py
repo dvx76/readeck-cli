@@ -68,15 +68,19 @@ class Api:
         path: str,
         params: dict[str, Any] | None = None,
         accept: str = "application/json",
+        body: Any = None,
     ) -> tuple[Any, bytes]:
         query = ""
         if params:
             flat = {k: v for k, v in params.items() if v is not None}
             if flat:
                 query = "?" + urllib.parse.urlencode(flat, doseq=True)
-        req = urllib.request.Request(self.base + path + query, method=method)
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(self.base + path + query, data=data, method=method)
         req.add_header("Authorization", f"Bearer {self.token}")
         req.add_header("Accept", accept)
+        if data is not None:
+            req.add_header("Content-Type", "application/json")
         req.add_header("User-Agent", USER_AGENT)
         try:
             with self.opener.open(req, timeout=self.timeout) as resp:
@@ -87,7 +91,7 @@ class Api:
             if exc.code == 401:
                 hint = " (check READECK_TOKEN: the token is invalid or revoked)"
             elif exc.code == 403:
-                hint = " (the token lacks the required scope; bookmarks:read should be enough)"
+                hint = " (the token lacks the required scope: bookmarks:read to read, bookmarks:write for dedup)"
             elif exc.code == 404:
                 hint = " (not found: bad ID, or the bookmark has no article yet)"
             raise CliError(f"Readeck API error {exc.code} for {method} {path}{hint}: {body}") from exc

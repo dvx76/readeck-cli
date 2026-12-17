@@ -437,6 +437,90 @@ def collections(items: list[dict[str, Any]]) -> None:
             print(f"    {filters}")
 
 
+DEDUP_SKIPPED = {
+    "different_titles": "Skipped: titles differ, probably different pages that now redirect to one URL",
+    "several_annotated": "Skipped: several copies have highlights or a note, merge these by hand",
+}
+
+
+def dedup_copy(t: Term, verb: str, color: str, entry: dict[str, Any], extra: str = "") -> str:
+    """One copy in the dedup plan: action, ID, save date, favorite, state, progress, annotations."""
+    ident = t.link(t.s(pad(entry["id"], 22), SUB), entry["readeck_url"])
+    state = t.s("archived", MUTED) if entry["is_archived"] else t.s("inbox", GREEN)
+    notes = []
+    if entry["highlights"]:
+        notes.append(f"{entry['highlights']} highlight{'s' if entry['highlights'] > 1 else ''}")
+    if entry["has_note"]:
+        notes.append("note")
+    parts = [
+        "    " + t.s(f"{verb:<7}", color, bold=True) + ident,
+        pad(t.s(date(entry["created"]), TEXT), 11),
+        t.s("★", YELLOW) if entry["is_marked"] else " ",
+        pad(state, 8),
+        t.s(f"{entry['read_progress']:>3}%", MUTED),
+        t.s(", ".join(notes), YELLOW),
+        tags(t, entry["labels"]),
+        t.s(extra, MUTED),
+    ]
+    return " ".join(p for p in parts if p).rstrip()
+
+
+def dedup_group_head(t: Term, entry: dict[str, Any]) -> list[str]:
+    title = trunc(entry["title"] or "(untitled)", t.width - 4)
+    url = trunc(entry["url"], t.width - 4)
+    return ["", "  " + t.s(title, TEXT, bold=True), "  " + t.link(t.s(url, BLUE), entry["url"])]
+
+
+def dedup_plan(plan: dict[str, Any]) -> None:
+    """The ``dedup`` plan: one block per group to merge, then the skipped groups and a summary."""
+    t = Term()
+    lines: list[str] = []
+    for group in plan["groups"]:
+        keep, changes = group["keep"], group["changes"]
+        lines += dedup_group_head(t, keep)
+        lines.append(dedup_copy(t, "keep", GREEN, keep, keep["reason"]))
+        lines += [dedup_copy(t, "delete", RED, entry) for entry in group["delete"]]
+        result = []
+        if changes.get("is_marked"):
+            result.append(t.s("★ favorite", YELLOW))
+        if changes.get("is_archived") is False:
+            result.append(t.s("unarchive", GREEN))
+        if changes.get("add_labels"):
+            result.append(tags(t, changes["add_labels"]))
+        if result:
+            lines.append("    " + t.s("→ ", MUTED) + t.s(" · ", MUTED).join(result))
+    for reason, heading in DEDUP_SKIPPED.items():
+        groups = [g for g in plan["skipped"] if g["reason"] == reason]
+        if not groups:
+            continue
+        lines += ["", "  " + t.s(f"{heading} ({len(groups)})", PEACH, bold=True)]
+        for group in groups:
+            first = group["bookmarks"][0]
+            lines += ["", "  " + t.link(t.s(trunc(first["url"], t.width - 4), BLUE), first["url"])]
+            for entry in group["bookmarks"]:
+                lines.append(dedup_copy(t, "", MUTED, entry, trunc(entry["title"] or "(untitled)", 50)))
+    groups = len(plan["groups"])
+    summary = (
+        f"{groups} group{'s' if groups != 1 else ''} to merge · {plan['delete_count']} bookmarks to delete · "
+        f"{len(plan['skipped'])} skipped  (of {plan['bookmarks']} bookmarks)"
+        if groups
+        else f"No duplicates to merge · {len(plan['skipped'])} groups skipped  (of {plan['bookmarks']} bookmarks)"
+    )
+    lines += ["", "  " + t.s(summary, TEXT, bold=True)]
+    print("\n".join(lines))
+
+
+def dedup_step(index: int, total: int, group: dict[str, Any], failed: bool = False) -> None:
+    """Progress line on stderr while ``dedup`` applies its plan."""
+    t = Term(color=sys.stderr.isatty())
+    count = len(group["delete"])
+    mark = t.s("✗", RED) if failed else t.s("✓", GREEN)
+    done = "failed" if failed else f"kept 1, deleted {count}"
+    title = trunc(group["keep"]["title"] or group["keep"]["id"], t.width - 30)
+    counter = t.s(f"[{index:>{len(str(total))}}/{total}]", MUTED)
+    print(f"  {counter} {mark} {title}  {t.s(done, MUTED)}", file=sys.stderr, flush=True)
+
+
 def record(data: Any, indent: int = 2) -> None:
     """Generic aligned key/value view (info, auth, mirror and other receipts)."""
     t = Term()

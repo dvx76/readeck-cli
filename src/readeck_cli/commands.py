@@ -1,13 +1,17 @@
-"""Command implementations for the Readeck CLI (all read-only)."""
+"""Command implementations for the Readeck CLI."""
 
 from __future__ import annotations
 
 import argparse
+import collections
 import datetime
 import getpass
+import itertools
 import json
 import os
+import re
 import sys
+import urllib.parse
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -87,6 +91,31 @@ def fetch_page(api: Api, args: argparse.Namespace, limit: int, offset: int) -> t
     headers, data = api.json("GET", "/bookmarks", params)
     total = int(headers.get("Total-Count", len(data)))
     return data, total
+
+
+def fetch_every(api: Api, path: str) -> list[dict]:
+    """Every item of a paginated list endpoint (no filters, no cap)."""
+    collected: list[dict] = []
+    while True:
+        headers, page = api.json("GET", path, {"limit": 100, "offset": len(collected)})
+        collected.extend(page)
+        if not page or len(collected) >= int(headers.get("Total-Count", 0) or 0):
+            return collected
+
+
+def confirm(args: argparse.Namespace, question: str) -> bool:
+    """Ask before a write. ``--force`` skips the question; without a terminal nothing is written."""
+    if args.force:
+        return True
+    if not sys.stdin.isatty():
+        raise CliError("refusing to write without confirmation; rerun with --force", 2)
+    print(f"  {question} [y/N] ", end="", file=sys.stderr, flush=True)
+    try:
+        answer = input()
+    except EOFError, KeyboardInterrupt:
+        print(file=sys.stderr)
+        return False
+    return answer.strip().lower() in ("y", "yes")
 
 
 def fetch_all(api: Api, args: argparse.Namespace, max_items: int) -> tuple[list[dict], int]:
@@ -252,6 +281,131 @@ def cmd_mirror(api: Api, base_url: str, args: argparse.Namespace) -> None:
     emit(args, summary, pretty.record)
 
 
+DEDUP_LABEL = "dedup"
+WORD_RX = re.compile(r"[^\W_]+")
+
+
+def dedup_key(url: str) -> str:
+    """The link a bookmark saves, ignoring the scheme, ``www.``, a trailing slash, the fragment and
+    tracking parameters (``utm_*``, ``fbclid``, ``gclid``). Other query parameters still count."""
+    parts = urllib.parse.urlsplit(url.strip())
+    query = [
+        (k, v)
+        for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+        if not k.lower().startswith("utm_") and k.lower() not in ("fbclid", "gclid")
+    ]
+    host = parts.netloc.lower().removeprefix("www.")
+    return host + parts.path.rstrip("/") + ("?" + urllib.parse.urlencode(query) if query else "")
+
+
+def title_words(bookmark: dict[str, Any]) -> set[str]:
+    words = set(WORD_RX.findall((bookmark.get("title") or "").lower()))
+    site = set(WORD_RX.findall(f"{bookmark.get('site_name') or ''} {bookmark.get('site') or ''}".lower()))
+    return words - site or words
+
+
+def same_article(copies: list[dict[str, Any]]) -> bool:
+    """Whether the copies' titles agree: every pair shares more than half the words of the shorter
+    title, leaving out the site's name. Old saves of different pages that now redirect to one URL
+    keep their own titles and fail this check."""
+    sets = [words for words in map(title_words, copies) if words]
+    return all(len(a & b) / min(len(a), len(b)) > 0.5 for a, b in itertools.combinations(sets, 2))
+
+
+def dedup_plan(bookmarks: list[dict], highlights: collections.Counter, base_url: str) -> dict[str, Any]:
+    """Group bookmarks saved more than once and decide, per group, which copy stays and what it gains."""
+    groups: dict[str, list[dict]] = collections.defaultdict(list)
+    for bookmark in bookmarks:
+        if not bookmark.get("is_deleted"):
+            groups[dedup_key(bookmark.get("url") or "")].append(bookmark)
+    merges: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    for copies in groups.values():
+        if len(copies) < 2:
+            continue
+        copies.sort(key=lambda b: b.get("created") or "")
+        entries = [
+            {
+                "id": b["id"],
+                "title": b.get("title") or "",
+                "url": b.get("url") or "",
+                "created": b.get("created") or "",
+                "labels": b.get("labels") or [],
+                "is_marked": bool(b.get("is_marked")),
+                "is_archived": bool(b.get("is_archived")),
+                "read_progress": b.get("read_progress") or 0,
+                "highlights": highlights[b["id"]],
+                "has_note": bool(b.get("note")),
+                "loaded": b.get("loaded", True),
+                "readeck_url": f"{base_url}/bookmarks/{b['id']}",
+            }
+            for b in copies
+        ]
+        annotated = [e for e in entries if e["highlights"] or e["has_note"]]
+        if not same_article(copies):
+            skipped.append({"reason": "different_titles", "bookmarks": entries})
+            continue
+        if len(annotated) > 1:
+            skipped.append({"reason": "several_annotated", "bookmarks": entries})
+            continue
+        loaded = [e for e in entries if e["loaded"]]
+        if annotated:
+            keep, reason = annotated[0], "has highlights or a note"
+        elif loaded and loaded[0] is not entries[0]:
+            keep, reason = loaded[0], "oldest that loaded"
+        else:
+            keep, reason = entries[0], "oldest"
+        changes: dict[str, Any] = {}
+        labels = dict.fromkeys([*(name for e in entries for name in e["labels"]), DEDUP_LABEL])
+        added = [name for name in labels if name not in keep["labels"]]
+        if added:
+            changes["add_labels"] = added
+        if not keep["is_marked"] and any(e["is_marked"] for e in entries):
+            changes["is_marked"] = True
+        if keep["is_archived"] and not all(e["is_archived"] for e in entries):
+            changes["is_archived"] = False
+        merges.append(
+            {"keep": keep | {"reason": reason}, "delete": [e for e in entries if e is not keep], "changes": changes}
+        )
+    merges.sort(key=lambda g: (-len(g["delete"]), g["keep"]["title"].casefold()))
+    return {
+        "bookmarks": len(bookmarks),
+        "groups": merges,
+        "delete_count": sum(len(g["delete"]) for g in merges),
+        "skipped": skipped,
+    }
+
+
+def cmd_dedup(api: Api, base_url: str, args: argparse.Namespace) -> None:
+    bookmarks = fetch_every(api, "/bookmarks")
+    highlights = collections.Counter(h.get("bookmark_id") for h in fetch_every(api, "/bookmarks/annotations"))
+    plan = dedup_plan(bookmarks, highlights, base_url)
+    emit(args, plan, pretty.dedup_plan)
+    groups = plan["groups"]
+    if not groups:
+        return
+    if not confirm(args, "Apply these changes?"):
+        print("  Nothing changed.", file=sys.stderr)
+        return
+    for index, group in enumerate(groups, 1):
+        keep = group["keep"]
+        try:
+            if group["changes"]:
+                api.request("PATCH", f"/bookmarks/{keep['id']}", body=group["changes"])
+            for copy in group["delete"]:
+                api.request("DELETE", f"/bookmarks/{copy['id']}")
+        except (CliError, KeyboardInterrupt) as exc:
+            pretty.dedup_step(index, len(groups), group, failed=True)
+            reason = "interrupted" if isinstance(exc, KeyboardInterrupt) else str(exc)
+            raise CliError(
+                f"stopped at group {index} of {len(groups)} ({keep['title'] or keep['id']}): {reason}. "
+                f"{index - 1} groups were merged; run `readeck dedup` again to finish",
+                130 if isinstance(exc, KeyboardInterrupt) else exc.code,
+            ) from exc
+        pretty.dedup_step(index, len(groups), group)
+    print(f"  Merged {len(groups)} groups and deleted {plan['delete_count']} bookmarks.", file=sys.stderr)
+
+
 def cmd_auth(args: argparse.Namespace) -> None:
     """Entry point for the ``auth`` subcommand (runs before configuration is loaded)."""
     action = args.action or "login"
@@ -364,5 +518,6 @@ COMMANDS: dict[str, Callable[[Api, str, argparse.Namespace], None]] = {
     "labels": cmd_labels,
     "collections": cmd_collections,
     "mirror": cmd_mirror,
+    "dedup": cmd_dedup,
     "info": cmd_info,
 }

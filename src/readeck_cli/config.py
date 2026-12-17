@@ -25,7 +25,7 @@ MISSING_CONFIG_MESSAGE = (
     "missing configuration. Run `readeck auth` to save your instance URL and API token, or set "
     f"READECK_URL and READECK_TOKEN, or create {DEFAULT_CONFIG_PATH} containing "
     '{"url": "https://readeck.example.com", "token": "..."}. Create a token in Readeck under '
-    "Settings -> API Tokens (scope bookmarks:read is sufficient)."
+    "Settings -> API Tokens (scope bookmarks:read; dedup also needs bookmarks:write)."
 )
 
 

@@ -15,6 +15,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
+import pytest
 from conftest import ARTICLE_MD, BM1, TOKEN, base_env, run_cli
 
 
@@ -259,3 +260,114 @@ def test_read_pretty_renders_article(run):
     assert "1 Building" in out
     assert "make -j8  # build" in out and "```" not in out
     assert run("read", "bm1", "-o", "pretty", "--raw").stdout == ARTICLE_MD
+
+
+def bm(id_, url, title, created, **extra):
+    return {"id": id_, "url": url, "title": title, "created": created, "site_name": "Example", "loaded": True} | extra
+
+
+DEDUP_LIBRARY = [
+    # One link saved three times under URL variants; the newest copy is the favorite and unread one.
+    bm(
+        "a1",
+        "https://www.example.com/post/?utm_source=feed",
+        "Great Post | Example",
+        "2020-01-01T00:00:00Z",
+        labels=["old"],
+        is_archived=True,
+    ),
+    bm(
+        "a3",
+        "https://example.com/post#comments",
+        "Great post - Example",
+        "2022-01-01T00:00:00Z",
+        labels=["old"],
+        is_archived=True,
+    ),
+    # Highlights on the newer copy: it stays even though another copy is older.
+    bm("b1", "https://blog.example.org/essay", "On Essays", "2019-05-01T00:00:00Z", is_archived=True),
+    bm("b2", "https://blog.example.org/essay", "On Essays", "2023-05-01T00:00:00Z"),
+    # Different pages that now redirect to one URL keep their own titles.
+    bm("c1", "https://news.example.net/", "Cats are great", "2013-01-01T00:00:00Z"),
+    bm("c2", "https://news.example.net/", "Quarterly earnings report", "2014-01-01T00:00:00Z"),
+    # Highlights on one copy, a note on the other: merge by hand.
+    bm("d1", "https://docs.example.io/guide", "The Guide", "2021-01-01T00:00:00Z"),
+    bm("d2", "https://docs.example.io/guide", "The Guide", "2022-01-01T00:00:00Z", note="see section 2"),
+    # Distinct wiki pages: the query string is part of the link.
+    bm("e1", "http://wiki.example/cgi?PageOne", "Wiki", "2015-01-01T00:00:00Z"),
+    bm("e2", "http://wiki.example/cgi?PageTwo", "Wiki", "2015-02-01T00:00:00Z"),
+    *(bm(f"f{i}", f"https://filler.example/{i}", f"Filler {i}", "2018-01-01T00:00:00Z") for i in range(150)),
+    bm("a2", "http://example.com/post", "Great Post", "2024-01-01T00:00:00Z", labels=["new"], is_marked=True),
+]
+DEDUP_HIGHLIGHTS = [{"id": "h1", "bookmark_id": "b2"}, {"id": "h2", "bookmark_id": "d1"}]
+DEDUP_WRITES = [
+    ("PATCH", "/api/bookmarks/a1", {"add_labels": ["new", "dedup"], "is_marked": True, "is_archived": False}),
+    ("DELETE", "/api/bookmarks/a3", None),
+    ("DELETE", "/api/bookmarks/a2", None),
+    ("PATCH", "/api/bookmarks/b2", {"add_labels": ["dedup"]}),
+    ("DELETE", "/api/bookmarks/b1", None),
+]
+
+
+@pytest.fixture()
+def dedup_stub(stub):
+    """The stub serving DEDUP_LIBRARY; list it after `run`, whose own reset would clear it."""
+    stub.reset()
+    stub.library, stub.annotations = DEDUP_LIBRARY, DEDUP_HIGHLIGHTS
+    yield stub
+    stub.reset()
+
+
+def test_dedup_without_terminal_shows_plan_and_writes_nothing(run, dedup_stub):
+    stub = dedup_stub
+    proc = run("dedup", expect_ok=False)
+    assert proc.returncode == 2
+    assert "rerun with --force" in proc.stderr
+    assert stub.writes == []
+    plan = json.loads(proc.stdout)
+    merged = [(g["keep"]["id"], g["keep"]["reason"], [d["id"] for d in g["delete"]]) for g in plan["groups"]]
+    assert merged == [("a1", "oldest", ["a3", "a2"]), ("b2", "has highlights or a note", ["b1"])]
+    assert plan["groups"][0]["changes"] == DEDUP_WRITES[0][2]
+    skipped = {g["reason"]: [b["id"] for b in g["bookmarks"]] for g in plan["skipped"]}
+    assert skipped == {"different_titles": ["c1", "c2"], "several_annotated": ["d1", "d2"]}
+    assert (plan["bookmarks"], plan["delete_count"]) == (len(DEDUP_LIBRARY), 3)
+
+
+def test_dedup_force_merges_each_group(run, dedup_stub):
+    stub = dedup_stub
+    proc = run("dedup", "--force")
+    assert stub.writes == DEDUP_WRITES  # keeper updated before its copies are deleted
+    assert "[1/2]" in proc.stderr and "[2/2]" in proc.stderr
+    assert "Merged 2 groups and deleted 3 bookmarks." in proc.stderr
+
+
+def test_dedup_stops_at_the_first_failed_write(run, dedup_stub):
+    stub = dedup_stub
+    stub.fail_ids.add("a3")
+    proc = run("dedup", "--force", expect_ok=False)
+    assert proc.returncode == 1
+    assert stub.writes == DEDUP_WRITES[:2]
+    assert "stopped at group 1 of 2" in proc.stderr
+    assert "Traceback" not in proc.stderr
+
+
+def test_dedup_asks_before_writing(dedup_stub):
+    stub = dedup_stub
+    for answer, expected in ((b"n\n", []), (b"y\n", DEDUP_WRITES)):
+        stub.writes.clear()
+        primary, replica = pty.openpty()
+        cmd = [sys.executable, "-m", "readeck_cli", "dedup"]
+        env = base_env(stub, {"NO_COLOR": "1"})
+        proc = subprocess.Popen(cmd, stdin=replica, stdout=subprocess.PIPE, stderr=replica, env=env)
+        os.close(replica)
+        prompt = b""
+        deadline = time.monotonic() + 10
+        while b"[y/N]" not in prompt and time.monotonic() < deadline:
+            if select.select([primary], [], [], 0.1)[0]:
+                prompt += os.read(primary, 4096)
+        os.write(primary, answer)
+        out, _ = proc.communicate(timeout=10)
+        os.close(primary)
+        assert proc.returncode == 0
+        assert json.loads(out)["delete_count"] == 3  # the plan comes first, on stdout
+        assert stub.writes == expected

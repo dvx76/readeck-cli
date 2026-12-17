@@ -70,6 +70,11 @@ ARTICLE_MD = (
 class Stub:
     url: str = ""
     queries: list[str] = field(default_factory=list)
+    # Set by a test to serve its own library (and highlights) from /bookmarks and /bookmarks/annotations.
+    library: list[dict] | None = None
+    annotations: list[dict] | None = None
+    writes: list[tuple] = field(default_factory=list)  # (method, path, JSON body or None)
+    fail_ids: set[str] = field(default_factory=set)  # writes to these bookmarks answer 500
 
     @property
     def last_query(self) -> str:
@@ -77,6 +82,9 @@ class Stub:
 
     def reset(self) -> None:
         self.queries.clear()
+        self.library = self.annotations = None
+        self.writes.clear()
+        self.fail_ids.clear()
 
 
 def make_handler(stub: Stub) -> type[BaseHTTPRequestHandler]:
@@ -105,6 +113,10 @@ def make_handler(stub: Stub) -> type[BaseHTTPRequestHandler]:
             parsed = urlparse(self.path)
             path, query = parsed.path, parse_qs(parsed.query)
             stub.queries.append(self.path)
+            served = {"/api/bookmarks": stub.library, "/api/bookmarks/annotations": stub.annotations}.get(path)
+            if served is not None:
+                offset, limit = int(query.get("offset", ["0"])[0]), int(query.get("limit", ["20"])[0])
+                return self._send(200, served[offset : offset + limit], {"Total-Count": str(len(served))})
             if path == "/api/bookmarks":
                 search = query.get("search", ["x"])[0]
                 if search == "slow":  # mirror run where one article read times out
@@ -165,6 +177,18 @@ def make_handler(stub: Stub) -> type[BaseHTTPRequestHandler]:
             if path == "/api/info":
                 return self._send(200, {"version": "0.23.4"})
             return self._send(404, {"error": "not found"})
+
+        def _write(self):
+            if self.headers.get("Authorization") != f"Bearer {TOKEN}":
+                return self._send(401, {"error": "unauthorized"})
+            length = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(length)) if length else None
+            stub.writes.append((self.command, self.path, body))
+            if self.path.rsplit("/", 1)[-1] in stub.fail_ids:
+                return self._send(500, {"error": "boom"})
+            return self._send(200 if self.command == "PATCH" else 204, {} if self.command == "PATCH" else None)
+
+        do_PATCH = do_DELETE = _write  # noqa: N815 - stdlib naming
 
     return Handler
 

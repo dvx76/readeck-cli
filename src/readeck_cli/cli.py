@@ -61,7 +61,7 @@ def add_filter_args(parser: argparse.ArgumentParser) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="readeck",
-        description="Read-only CLI for a self-hosted Readeck instance.",
+        description="CLI for a self-hosted Readeck instance.",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -118,6 +118,18 @@ def build_parser() -> argparse.ArgumentParser:
     mirror.add_argument("--dir", required=True, help="destination directory")
     mirror.add_argument("--max", type=int, default=500, help="maximum number of bookmarks (default 500)")
     mirror.add_argument("--refresh", action="store_true", help="re-download already mirrored bookmarks")
+
+    dedup = sub.add_parser(
+        "dedup",
+        help="merge bookmarks saved more than once (asks before changing anything)",
+        description="Find links saved more than once and merge each group into one bookmark: keep the "
+        "copy with highlights or a note, else the oldest; give it every copy's labels plus 'dedup', "
+        "favorite it if any copy was, unarchive it if any copy was unarchived; delete the other copies. "
+        "Groups whose titles differ (different pages that now redirect to one URL) or with highlights "
+        "on several copies are listed and left alone. Shows the plan and asks before writing.",
+    )
+    add_common_args(dedup)
+    dedup.add_argument("-f", "--force", action="store_true", help="apply the plan without asking")
 
     info = sub.add_parser("info", help="show instance information")
     add_common_args(info)
